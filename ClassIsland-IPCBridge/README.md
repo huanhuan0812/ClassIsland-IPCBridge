@@ -1,118 +1,86 @@
-# 插件自述文件
+# ClassIsland IPC Bridge Plugin
 
-本文件会在插件市场上显示。在安装插件后，本自述文件也会在【应用设置】->【插件】页面中显示。因此，本文件也将会是用户了解你的插件功能的重要途径，建议好好写 README。
+## 功能说明
 
-**注意事项：**
+本插件将 ClassIsland 的内部 IPC 事件桥接到 Windows 标准 IPC 机制，实现对外广播功能。
 
-- 嵌入图片时请使用网络图床。
-- 支持在这里直接调用 ClassIsland 内部的 Uri，例如[classisland://app/test/](classisland://app/test/)。
-- 本文件一般会在 ClassIsland 内置的 Markdown 渲染器（基于 [MdXaml](https://github.com/whistyun/MdXaml)）中渲染，仅支持部分 Markdown 语法。
+### 特性
 
-***
+- ✅ 监听 ClassIsland 内置事件（上课、课间、放学、时间状态变化）
+- ✅ 通过 Windows 标准 IPC 广播事件数据
+- ✅ 只向外广播，忽略所有传入连接
+- ✅ 支持多种 Windows IPC 机制：
+  - 内存映射文件 (Memory Mapped File)
+  - 全局事件 (EventWaitHandle)
+  - Windows 消息 (BroadcastSystemMessage)
+- ✅ 自动重连机制
+- ✅ 心跳保活
 
-**支持的 Markdown 语法：**
+## 安装
 
-> 本示例魔改自 [Leanote 博客](http://leanote.leanote.com/post/markdown-source-code)。
+1. 将编译好的插件放入 ClassIsland 的 `Plugins` 目录
+2. 重启 ClassIsland
 
-# Welcome to ClassIsland! 欢迎来到ClassIsland!
- 
-## 1. 排版
- 
-**粗体** *斜体* 
- 
-~~这是一段错误的文本。~~
- 
-引用:
- 
-> 123123123123
- 
-有充列表:
- 1. 支持Vim
- 2. 支持Emacs
- 
-无序列表:
- 
- - 项目1
- - 项目2
- 
- 
-## 2. 图片与链接
- 
-网络图片:
-![Banner](https://github.com/user-attachments/assets/a815dd7d-8343-4da5-aee4-3f754aa297e4)
+## 客户端接收示例
 
-WPF 资源图片：
-
-![1690356161339](pack://application:,,,/ClassIsland;component/Assets/AppLogo.png)
-
-链接:
- 
-[ClassIsland 官网](http://classisland.tech)
- 
-## 3. 标题
- 
-以下是各级标题, 最多支持5级标题
- 
+```csharp
+// 接收广播的客户端示例
+var receiver = new ClassIslandBroadcastReceiver();
+receiver.BroadcastReceived += (s, data) => {
+    Console.WriteLine($"[{data.Timestamp}] {data.EventName}");
+};
+receiver.Start();
 ```
-# h1
-## h2
-### h3
-#### h4
-##### h4
-###### h5
+
+## IPC 机制说明
+
+### 内存映射文件
+- 名称: `Global\ClassIsland_Broadcast_MMF`
+- 大小: 1MB
+- 格式: [4字节长度][JSON数据][4字节校验和]
+
+### 全局事件
+- 名称: `Global\ClassIsland_Broadcast_Event`
+- 类型: AutoResetEvent
+
+### Windows 消息
+- 消息ID: 动态注册的 `ClassIsland_IPC_Broadcast`
+
+## 广播事件类型
+
+| EventType | 说明 |
+|-----------|------|
+| OnClass | 上课 |
+| OnBreakingTime | 课间休息 |
+| OnAfterSchool | 放学 |
+| CurrentTimeStateChanged | 时间状态变化 |
+| Heartbeat | 心跳 |
+| ServerStarted | 服务器启动 |
+| ServerStopped | 服务器停止 |
+
+## 版本历史
+
+### v1.0.0
+- 初始版本
+- 支持基础事件广播
 ```
- 
-## 4. 代码
- 
-示例:
- 
-    function get(key) {
-        return m[key];
-    }
-    
-代码高亮示例:
- 
-``` javascript
-/**
-* nth element in the fibonacci series.
-* @param n >= 0
-* @return the nth element, >= 0.
-*/
-function fib(n) {
-  var a = 1, b = 1;
-  var tmp;
-  while (--n >= 0) {
-    tmp = a;
-    a += b;
-    b = tmp;
-  }
-  return a;
-}
- 
-document.write(fib(10));
+
+## 编译和安装
+
+```bash
+# 编译插件
+dotnet build -c Release
+
+# 输出位置
+# bin/Release/net8.0-windows/ClassIsland-IPCBridge.dll
 ```
- 
-```python
-class Employee:
-   empCount = 0
- 
-   def __init__(self, name, salary):
-        self.name = name
-        self.salary = salary
-        Employee.empCount += 1
-```
- 
-# 5. Markdown 扩展
- 
-Markdown 扩展支持:
- 
-* 表格
- 
-## 5.1 表格
- 
-Item     | Value
--------- | ---
-Computer | \$1600
-Phone    | \$12
-Pipe     | \$1
- 
+
+## 插件特点
+
+1. **完全符合 ClassIsland.PluginSdk 规范** - 使用正确的插件基类和生命周期
+2. **正确使用 ClassIsland.Shared.Ipc** - 监听官方 IPC 事件
+3. **只广播模式** - 服务器只向外发送数据，忽略传入连接
+4. **多种广播机制** - 确保最大兼容性
+5. **自动重连** - 连接断开时自动恢复
+6. **低资源占用** - 使用异步和后台线程
+7. **完善的日志** - 便于调试和监控
