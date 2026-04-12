@@ -8,29 +8,10 @@ namespace ClassIsland_IPCBridge;
 [Serializable]
 public class BroadcastData
 {
-    /// <summary>
-    /// 事件类型
-    /// </summary>
     public string EventType { get; set; } = "";
-    
-    /// <summary>
-    /// 事件名称
-    /// </summary>
     public string EventName { get; set; } = "";
-    
-    /// <summary>
-    /// 时间戳
-    /// </summary>
     public DateTime Timestamp { get; set; }
-    
-    /// <summary>
-    /// 附加数据
-    /// </summary>
     public object? EventData { get; set; }
-    
-    /// <summary>
-    /// 来源插件
-    /// </summary>
     public string Source { get; set; } = "ClassIsland IPC Bridge";
     
     public override string ToString()
@@ -40,28 +21,39 @@ public class BroadcastData
 }
 
 /// <summary>
-/// 课程状态广播数据
+/// 课程信息广播数据
 /// </summary>
 [Serializable]
-public class LessonStateBroadcastData : BroadcastData
+public class LessonInfoBroadcastData : BroadcastData
 {
-    /// <summary>
-    /// 当前课程名称
-    /// </summary>
-    public string? CurrentLessonName { get; set; }
-    
-    /// <summary>
-    /// 当前科目
-    /// </summary>
-    public string? CurrentSubject { get; set; }
-    
-    /// <summary>
-    /// 剩余时间（秒）
-    /// </summary>
-    public int? RemainingSeconds { get; set; }
-    
-    /// <summary>
-    /// 进度百分比
-    /// </summary>
-    public double? Progress { get; set; }
+    public string? CurrentSubjectName { get; set; }
+    public string? CurrentSubjectId { get; set; }
+    public string? CurrentTimeStart { get; set; }
+    public string? CurrentTimeEnd { get; set; }
+    public string? ClassPlanName { get; set; }
+    public string? CurrentState { get; set; }
+    public bool IsTimerRunning { get; set; }
+    public int OnClassLeftSeconds { get; set; }
+    public int OnBreakingLeftSeconds { get; set; }
+    public string? NextClassSubjectName { get; set; }
+    public string? NextClassTime { get; set; }
+}
+
+/// <summary>
+/// 完整状态广播数据
+/// </summary>
+[Serializable]
+public class FullStateBroadcastData : LessonInfoBroadcastData
+{
+    public int CurrentSelectedIndex { get; set; }
+    public bool IsClassPlanEnabled { get; set; }
+    public bool IsClassPlanLoaded { get; set; }
+    public bool IsLessonConfirmed { get; set; }
+    public string? NextClassTimeStart { get; set; }
+    public string? NextClassTimeEnd { get; set; }
+    public string? NextBreakingTimeStart { get; set; }
+    public string? NextBreakingTimeEnd { get; set; }
+    public bool IsCurrentProfileTrusted { get; set; }
+    public string? CurrentProfilePath { get; set; }
+    public string? CurrentClassPlanName { get; set; }  // 添加这个属性
 }

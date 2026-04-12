@@ -4,7 +4,7 @@ using System.IO.MemoryMappedFiles;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
-using Microsoft.Extensions.Logging;
+using System.Threading.Tasks;
 
 namespace ClassIsland_IPCBridge;
 
@@ -14,38 +14,20 @@ namespace ClassIsland_IPCBridge;
 /// </summary>
 public class WindowsBroadcastServer : IDisposable
 {
-    // Windows API 声明
     [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
     private static extern int RegisterWindowMessage(string lpString);
     
     [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool BroadcastSystemMessage(uint dwFlags, ref int pdwRecipients, int uiMessage, 
+    private static extern bool BroadcastSystemMessage(int dwFlags, ref int pdwRecipients, int uiMessage, 
         IntPtr wParam, IntPtr lParam);
     
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr CreateFileMapping(IntPtr hFile, IntPtr lpAttributes, uint flProtect, 
-        uint dwMaximumSizeHigh, uint dwMaximumSizeLow, string lpName);
-    
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr MapViewOfFile(IntPtr hFileMappingObject, uint dwDesiredAccess, 
-        uint dwFileOffsetHigh, uint dwFileOffsetLow, uint dwNumberOfBytesToMap);
-    
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool UnmapViewOfFile(IntPtr lpBaseAddress);
-    
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool CloseHandle(IntPtr hObject);
-    
-    private const uint PAGE_READWRITE = 0x04;
-    private const uint FILE_MAP_ALL_ACCESS = 0xF001F;
-    private const uint BSF_POSTMESSAGE = 0x0010;
+    private const int BSF_POSTMESSAGE = 0x0010;
     private const int BSM_ALL_COMPONENTS = 0x0000;
     
     private const string MemoryMappedFileName = "Global\\ClassIsland_Broadcast_MMF";
     private const string GlobalEventName = "Global\\ClassIsland_Broadcast_Event";
     private const string MutexName = "Global\\ClassIsland_Broadcast_Mutex";
     
-    private readonly ILogger _logger;
     private int _broadcastMessageId;
     private EventWaitHandle? _globalEvent;
     private Mutex? _mutex;
@@ -53,52 +35,54 @@ public class WindowsBroadcastServer : IDisposable
     private bool _isRunning;
     private bool _disposed;
     
-    private IntPtr _fileMappingHandle = IntPtr.Zero;
-    private IntPtr _mappedViewHandle = IntPtr.Zero;
-    
-    // 当前最新的广播数据
     private BroadcastData? _currentData;
     private readonly object _dataLock = new object();
 
-    public WindowsBroadcastServer(ILogger logger)
+    public WindowsBroadcastServer()
     {
-        _logger = logger;
         _broadcastMessageId = RegisterWindowMessage("ClassIsland_IPC_Broadcast");
         
         if (_broadcastMessageId == 0)
         {
-            _logger.LogWarning("注册全局广播消息失败");
+            Console.WriteLine("[警告] 注册全局广播消息失败");
         }
     }
 
-    /// <summary>
-    /// 启动广播服务器
-    /// </summary>
     public void Start()
     {
         if (_isRunning) return;
         
         try
         {
-            // 创建全局事件
-            _globalEvent = new EventWaitHandle(false, EventResetMode.AutoReset, GlobalEventName);
+            try
+            {
+                _globalEvent = new EventWaitHandle(false, EventResetMode.AutoReset, GlobalEventName);
+            }
+            catch (WaitHandleCannotBeOpenedException)
+            {
+                _globalEvent = new EventWaitHandle(false, EventResetMode.AutoReset, GlobalEventName, out _);
+            }
             
-            // 创建互斥锁
-            _mutex = new Mutex(false, MutexName);
+            try
+            {
+                _mutex = new Mutex(false, MutexName);
+            }
+            catch (WaitHandleCannotBeOpenedException)
+            {
+                _mutex = new Mutex(false, MutexName, out _);
+            }
             
-            // 创建内存映射文件
-            CreateMemoryMappedFile();
+            InitializeMemoryMappedFile();
             
-            // 启动心跳广播
-            _heartbeatTimer = new Timer(HeartbeatCallback, null, 0, 5000);
+            _heartbeatTimer = new Timer(HeartbeatCallback, null, 5000, 5000);
             
             _isRunning = true;
-            _logger.LogInformation($"Windows广播服务器已启动");
-            _logger.LogInformation($"  - 消息ID: {_broadcastMessageId}");
-            _logger.LogInformation($"  - 内存映射文件: {MemoryMappedFileName}");
-            _logger.LogInformation($"  - 全局事件: {GlobalEventName}");
             
-            // 广播服务器启动通知
+            Console.WriteLine($"[IPC Bridge] Windows广播服务器已启动");
+            Console.WriteLine($"  - 消息ID: {_broadcastMessageId}");
+            Console.WriteLine($"  - 内存映射文件: {MemoryMappedFileName}");
+            Console.WriteLine($"  - 全局事件: {GlobalEventName}");
+            
             var startData = new BroadcastData
             {
                 EventType = "ServerStarted",
@@ -110,40 +94,42 @@ public class WindowsBroadcastServer : IDisposable
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "启动广播服务器失败");
+            Console.WriteLine($"[错误] 启动广播服务器失败: {ex.Message}");
         }
     }
     
-    /// <summary>
-    /// 创建内存映射文件
-    /// </summary>
-    private void CreateMemoryMappedFile()
+    private void InitializeMemoryMappedFile()
     {
         try
         {
-            // 创建内存映射文件（1MB）
-            _fileMappingHandle = CreateFileMapping(
-                (IntPtr)(-1),  // INVALID_HANDLE_VALUE
-                IntPtr.Zero,
-                PAGE_READWRITE,
-                0,
+            using (var mmf = MemoryMappedFile.CreateOrOpen(
+                MemoryMappedFileName, 
                 1024 * 1024,
-                MemoryMappedFileName);
-            
-            if (_fileMappingHandle == IntPtr.Zero)
+                MemoryMappedFileAccess.ReadWrite))
             {
-                _logger.LogWarning($"创建内存映射文件失败: {Marshal.GetLastWin32Error()}");
+                using (var stream = mmf.CreateViewStream())
+                {
+                    var initData = new BroadcastData
+                    {
+                        EventType = "Initialized",
+                        EventName = "初始化完成",
+                        Timestamp = DateTime.Now
+                    };
+                    var json = System.Text.Json.JsonSerializer.Serialize(initData);
+                    var bytes = Encoding.UTF8.GetBytes(json);
+                    var lenBytes = BitConverter.GetBytes(bytes.Length);
+                    stream.Write(lenBytes, 0, lenBytes.Length);
+                    stream.Write(bytes, 0, bytes.Length);
+                    stream.Flush();
+                }
             }
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "创建内存映射文件失败");
+            Console.WriteLine($"[警告] 初始化内存映射文件失败: {ex.Message}");
         }
     }
 
-    /// <summary>
-    /// 心跳回调
-    /// </summary>
     private void HeartbeatCallback(object? state)
     {
         if (!_isRunning) return;
@@ -153,15 +139,12 @@ public class WindowsBroadcastServer : IDisposable
             EventType = "Heartbeat",
             EventName = "心跳",
             Timestamp = DateTime.Now,
-            EventData = new { IsRunning = true, Timestamp = DateTime.Now.Ticks }
+            EventData = new { IsRunning = true, TimestampTicks = DateTime.Now.Ticks }
         };
         
         Broadcast(heartbeatData);
     }
 
-    /// <summary>
-    /// 广播数据到所有客户端
-    /// </summary>
     public void Broadcast(BroadcastData data)
     {
         if (!_isRunning) return;
@@ -171,92 +154,70 @@ public class WindowsBroadcastServer : IDisposable
             _currentData = data;
         }
         
-        // 使用多种方式广播
-        BroadcastViaMemoryMappedFile(data);
-        SignalGlobalEvent();
-        BroadcastWindowsMessage();
+        Parallel.Invoke(
+            () => BroadcastViaMemoryMappedFile(data),
+            () => SignalGlobalEvent(),
+            () => BroadcastWindowsMessage()
+        );
     }
-
-    /// <summary>
-    /// 通过内存映射文件广播
-    /// </summary>
+    
     private void BroadcastViaMemoryMappedFile(BroadcastData data)
     {
         try
         {
-            using (var mmf = MemoryMappedFile.CreateOrOpen(
-                MemoryMappedFileName, 
-                1024 * 1024,
-                MemoryMappedFileAccess.ReadWrite))
+            using (var mmf = MemoryMappedFile.OpenExisting(MemoryMappedFileName))
             {
-                if (_mutex?.WaitOne(100) == true)
+                var acquired = false;
+                try
                 {
-                    try
+                    acquired = _mutex?.WaitOne(100) ?? true;
+                    if (acquired)
                     {
                         using (var stream = mmf.CreateViewStream())
                         {
                             var json = System.Text.Json.JsonSerializer.Serialize(data);
                             var bytes = Encoding.UTF8.GetBytes(json);
                             
-                            // 写入格式: [4字节长度][数据][4字节校验]
                             var lenBytes = BitConverter.GetBytes(bytes.Length);
                             stream.Write(lenBytes, 0, lenBytes.Length);
                             stream.Write(bytes, 0, bytes.Length);
-                            
-                            // 写入简单的校验和
-                            var checksum = CalculateChecksum(bytes);
-                            var checksumBytes = BitConverter.GetBytes(checksum);
-                            stream.Write(checksumBytes, 0, checksumBytes.Length);
-                            
                             stream.Flush();
                         }
                     }
-                    finally
-                    {
-                        _mutex.ReleaseMutex();
-                    }
+                }
+                finally
+                {
+                    if (acquired)
+                        _mutex?.ReleaseMutex();
                 }
             }
-            
-            _logger.LogDebug($"内存映射文件广播: {data.EventType}");
+        }
+        catch (FileNotFoundException)
+        {
+            InitializeMemoryMappedFile();
+            BroadcastViaMemoryMappedFile(data);
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "内存映射文件广播失败");
+            Console.WriteLine($"[错误] 内存映射文件广播失败: {ex.Message}");
         }
-    }
-    
-    /// <summary>
-    /// 计算校验和
-    /// </summary>
-    private int CalculateChecksum(byte[] data)
-    {
-        int checksum = 0;
-        foreach (byte b in data)
-        {
-            checksum = (checksum + b) & 0xFFFF;
-        }
-        return checksum;
     }
 
-    /// <summary>
-    /// 触发全局事件信号
-    /// </summary>
     private void SignalGlobalEvent()
     {
         try
         {
             _globalEvent?.Set();
         }
+        catch (ObjectDisposedException)
+        {
+        }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "全局事件信号失败");
+            Console.WriteLine($"[错误] 全局事件信号失败: {ex.Message}");
         }
     }
 
-    /// <summary>
-    /// 通过Windows消息广播
-    /// </summary>
     private void BroadcastWindowsMessage()
     {
         if (_broadcastMessageId == 0) return;
@@ -264,27 +225,19 @@ public class WindowsBroadcastServer : IDisposable
         try
         {
             int recipients = BSM_ALL_COMPONENTS;
-            bool result = BroadcastSystemMessage(
+            BroadcastSystemMessage(
                 BSF_POSTMESSAGE,
                 ref recipients,
                 _broadcastMessageId,
                 IntPtr.Zero,
                 IntPtr.Zero);
-            
-            if (!result)
-            {
-                _logger.LogDebug($"广播系统消息失败: {Marshal.GetLastWin32Error()}");
-            }
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "广播系统消息异常");
+            Console.WriteLine($"[错误] 广播系统消息异常: {ex.Message}");
         }
     }
 
-    /// <summary>
-    /// 获取最新的广播数据
-    /// </summary>
     public BroadcastData? GetLatestData()
     {
         lock (_dataLock)
@@ -293,9 +246,6 @@ public class WindowsBroadcastServer : IDisposable
         }
     }
 
-    /// <summary>
-    /// 停止广播服务器
-    /// </summary>
     public void Stop()
     {
         _isRunning = false;
@@ -303,7 +253,6 @@ public class WindowsBroadcastServer : IDisposable
         _heartbeatTimer?.Dispose();
         _heartbeatTimer = null;
         
-        // 广播服务器停止通知
         var stopData = new BroadcastData
         {
             EventType = "ServerStopped",
@@ -313,20 +262,7 @@ public class WindowsBroadcastServer : IDisposable
         };
         Broadcast(stopData);
         
-        // 清理内存映射
-        if (_mappedViewHandle != IntPtr.Zero)
-        {
-            UnmapViewOfFile(_mappedViewHandle);
-            _mappedViewHandle = IntPtr.Zero;
-        }
-        
-        if (_fileMappingHandle != IntPtr.Zero)
-        {
-            CloseHandle(_fileMappingHandle);
-            _fileMappingHandle = IntPtr.Zero;
-        }
-        
-        _logger.LogInformation("Windows广播服务器已停止");
+        Console.WriteLine("[IPC Bridge] Windows广播服务器已停止");
     }
 
     public void Dispose()

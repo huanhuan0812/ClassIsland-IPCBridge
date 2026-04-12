@@ -1,11 +1,9 @@
 ﻿using System;
-using System.Threading.Tasks;
 using ClassIsland.Core;
 using ClassIsland.Core.Abstractions;
 using ClassIsland.Core.Attributes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 
 namespace ClassIsland_IPCBridge;
 
@@ -17,24 +15,25 @@ namespace ClassIsland_IPCBridge;
 public class Plugin : PluginBase
 {
     private WindowsBroadcastServer? _broadcastServer;
-    private IpcBroadcastService? _ipcService;
-    private ILogger<Plugin>? _logger;
+    private IpcBridgeService? _ipcBridgeService;
     private bool _isInitialized = false;
 
     public override void Initialize(HostBuilderContext context, IServiceCollection services)
     {
-        _logger = this.GetService<ILogger<Plugin>>();
-        _logger?.LogInformation("IPC Bridge Plugin 初始化中...");
+        // 使用 Console.WriteLine 输出日志（插件初始化时日志系统可能未就绪）
+        Console.WriteLine("========================================");
+        Console.WriteLine($"IPC Bridge Plugin v1.0 初始化中...");
+        Console.WriteLine($"插件ID: ClassIsland_IPCBridge");
+        Console.WriteLine($"插件名称: ClassIsland IPC Bridge");
+        Console.WriteLine("========================================");
         
-        // 在应用启动后初始化服务
+        // 订阅应用启动完成事件，在应用启动后再初始化服务
         AppBase.Current.AppStarted += OnAppStarted;
-        AppBase.Current.AppExiting += OnAppExiting;
-        
-        _logger?.LogInformation("IPC Bridge Plugin 初始化完成");
+        AppBase.Current.AppStopping += OnAppExiting;
     }
     
     /// <summary>
-    /// 应用启动时的处理
+    /// 应用启动完成后的处理
     /// </summary>
     private void OnAppStarted(object? sender, EventArgs e)
     {
@@ -42,24 +41,27 @@ public class Plugin : PluginBase
         
         try
         {
-            _logger?.LogInformation("应用已启动，正在启动IPC桥接服务...");
+            Console.WriteLine("应用已启动，正在启动IPC桥接服务...");
             
             // 启动Windows广播服务器
-            _broadcastServer = new WindowsBroadcastServer(_logger!);
+            _broadcastServer = new WindowsBroadcastServer();
             _broadcastServer.Start();
             
-            // 启动IPC监听服务
-            _ipcService = new IpcBroadcastService(_broadcastServer, _logger!);
-            
-            // 异步启动，不阻塞主线程
-            Task.Run(async () => await _ipcService.StartListeningAsync());
+            // 启动IPC桥接服务
+            _ipcBridgeService = new IpcBridgeService(_broadcastServer);
+            _ipcBridgeService.Start();
             
             _isInitialized = true;
-            _logger?.LogInformation("IPC桥接服务已成功启动 - 广播模式");
+            Console.WriteLine("========================================");
+            Console.WriteLine("IPC桥接服务已成功启动 - 广播模式");
+            Console.WriteLine($"广播名称: Global\\ClassIsland_Broadcast_MMF");
+            Console.WriteLine($"事件名称: Global\\ClassIsland_Broadcast_Event");
+            Console.WriteLine("========================================");
         }
         catch (Exception ex)
         {
-            _logger?.LogError(ex, "启动IPC桥接服务失败");
+            Console.WriteLine($"启动IPC桥接服务失败: {ex.Message}");
+            Console.WriteLine(ex.StackTrace);
         }
     }
     
@@ -68,13 +70,11 @@ public class Plugin : PluginBase
     /// </summary>
     private void OnAppExiting(object? sender, EventArgs e)
     {
-        _logger?.LogInformation("正在停止IPC桥接服务...");
+        Console.WriteLine("正在停止IPC桥接服务...");
         
-        _ipcService?.Stop();
-        _ipcService?.Dispose();
+        _ipcBridgeService?.Stop();
         _broadcastServer?.Stop();
-        _broadcastServer?.Dispose();
         
-        _logger?.LogInformation("IPC桥接服务已停止");
+        Console.WriteLine("IPC桥接服务已停止");
     }
 }
